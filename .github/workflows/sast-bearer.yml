@@ -1,0 +1,58 @@
+# =====================================================================
+# Pipeline SAST con Bearer CLI para OWASP Juice Shop
+# Analiza el codigo fuente, publica el SARIF en Security > Code scanning
+# y guarda el reporte HTML como artefacto descargable.
+# =====================================================================
+
+name: SAST Bearer                              # Nombre del workflow en la pestana "Actions"
+
+on:                                            # Eventos que disparan el pipeline
+  push:                                        # 1) Al hacer git push...
+    branches: [main]                           #    ...a la rama main
+  pull_request:                                # 2) Al abrir/actualizar un Pull Request...
+    branches: [main]                           #    ...hacia main
+  workflow_dispatch:                           # 3) Ejecucion manual con el boton "Run workflow"
+
+permissions:                                   # Permisos minimos del GITHUB_TOKEN
+  contents: read                               # Solo lectura del codigo
+  security-events: write                       # Necesario para subir SARIF a Code scanning
+
+jobs:                                          # Lista de trabajos
+  bearer:                                      # Identificador interno del job
+    name: Bearer                               # Nombre visible del job
+    runs-on: ubuntu-latest                     # Maquina virtual Linux de GitHub
+    steps:                                     # Pasos del job
+      - name: Descargar el codigo              # Nombre visible del paso
+        uses: actions/checkout@v4              # Clona el repositorio en la maquina virtual
+
+      - name: Instalar Bearer CLI              # Descarga el binario oficial de Bearer
+        run: |                                 # Varias lineas de shell
+          curl -sfL https://raw.githubusercontent.com/Bearer/bearer/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+        # curl ... | sh -s -- -b /usr/local/bin -> instala "bearer" en una ruta del PATH
+
+      - name: Ejecutar Bearer (SARIF)          # Escaneo que genera el reporte para GitHub
+        run: bearer scan . --format sarif --output bearer.sarif --exit-code 0 --skip-path "test/,frontend/src/assets/"
+        # bearer scan .        -> analiza todo el repositorio
+        # --format sarif       -> formato que entiende GitHub Code scanning
+        # --output bearer.sarif-> archivo de salida
+        # --exit-code 0        -> no falla el paso aunque haya hallazgos (el reporte se genera siempre)
+        # --skip-path ...      -> excluye pruebas y assets que no son codigo de la aplicacion
+
+      - name: Ejecutar Bearer (HTML)           # Segundo escaneo para el reporte legible
+        if: always()                           # Se ejecuta aunque el paso anterior falle
+        run: bearer scan . --format html --output bearer.html --exit-code 0 --skip-path "test/,frontend/src/assets/"
+        # --format html        -> reporte visual para abrir en el navegador
+
+      - name: Subir resultados a GitHub        # Publica el SARIF en Security > Code scanning
+        if: always()                           # No se salta aunque Bearer encuentre vulnerabilidades
+        uses: github/codeql-action/upload-sarif@v3   # Accion oficial para cargar SARIF (no ejecuta CodeQL)
+        with:                                  # Parametros de la accion
+          sarif_file: bearer.sarif             # Archivo generado antes
+          category: bearer                     # Etiqueta de estos resultados en Code scanning
+
+      - name: Guardar reporte HTML             # Adjunta el HTML a la ejecucion
+        if: always()                           # Se ejecuta siempre
+        uses: actions/upload-artifact@v4       # Accion oficial para artefactos
+        with:                                  # Parametros de la accion
+          name: bearer-html                    # Nombre del artefacto descargable
+          path: bearer.html                    # Archivo que se adjunta
